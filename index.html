@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>EMDR Light Bar</title>
+<meta name="description" content="A free, open-source bilateral stimulation light bar for trained EMDR clinicians. Runs in the browser, collects no data.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230c0f15'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23a9c7ec'/%3E%3C/svg%3E">
+<style>
+/* Layout: one stage (the light) on top, a quiet clinician panel below; full screen shows only the stage. Single dark look by design, easy on the eyes in session. */
+:root{
+  --ink:#0c0f15;
+  --panel:#141922;
+  --raise:#1b212c;
+  --line:#272f3d;
+  --text:#e6e9ef;
+  --muted:#8e97a7;
+  --accent:#a9c7ec;
+  --go:#7fcf9c;
+  --stop:#f0a08c;
+  --warn:#e8c27a;
+  --f-ui:system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-num:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+html,body{background:var(--ink);color:var(--text)}
+body{font-family:var(--f-ui);font-size:15px;line-height:1.45;margin:0}
+.wrap{max-width:1080px;margin:0 auto;padding-block:20px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:16px}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:1.25rem;font-weight:600;margin:0;letter-spacing:-.01em;text-wrap:balance}
+.keys{color:var(--muted);font-size:.8rem;display:flex;gap:12px;flex-wrap:wrap}
+kbd{font-family:var(--f-num);font-size:.72rem;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:1px 5px;color:var(--text);background:var(--raise)}
+
+/* Stage */
+#stage{position:relative;width:100%;max-width:100%;aspect-ratio:16/7;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#000}
+#stage canvas{display:block;width:100%;height:100%}
+#stage:fullscreen,#stage.focus{aspect-ratio:auto;border:0;border-radius:0}
+#stage.focus{position:fixed;inset:0;z-index:50;height:100%}
+#hud{position:absolute;left:0;right:0;bottom:0;padding:10px max(14px,env(safe-area-inset-left,0px)) calc(10px + env(safe-area-inset-bottom,0px));display:flex;justify-content:space-between;font-family:var(--f-num);font-size:.78rem;color:rgba(230,233,239,.45);pointer-events:none;gap:12px}
+#hud[hidden]{display:none}
+#hint{position:absolute;top:calc(14px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);font-size:.8rem;color:rgba(230,233,239,.7);background:rgba(20,25,34,.8);padding:6px 12px;border-radius:999px;transition:opacity .6s;pointer-events:none;white-space:nowrap}
+#exitFocus{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));right:calc(12px + env(safe-area-inset-right,0px));display:none}
+#stage.focus #exitFocus{display:inline-flex}
+
+/* Transport */
+.transport{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
+.readout{display:flex;gap:22px;margin-left:auto;font-family:var(--f-num);font-variant-numeric:tabular-nums;flex-wrap:wrap}
+.readout div{display:flex;flex-direction:column;gap:1px}
+.readout span{font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-family:var(--f-ui)}
+.readout b{font-weight:500;font-size:1.05rem}
+
+button{font:inherit;color:inherit;cursor:pointer}
+button:disabled{cursor:default;opacity:.4}
+.btn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--raise);border-radius:8px;padding:9px 14px;font-weight:500}
+.btn:hover:not(:disabled){border-color:#3a4456}
+.btn:focus-visible,.seg input:focus-visible+span,.sw:focus-visible,.preset:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#go{min-width:132px;justify-content:center;font-weight:600;background:var(--go);color:#0d1f15;border-color:transparent;padding:11px 18px}
+#go.running{background:var(--stop);color:#2a120c}
+
+/* Panel */
+.panel{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.card h2{margin:0;font-size:.7rem;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.wide{grid-column:1/-1}
+.presetRow{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+@media (max-width:860px){.presetRow{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:520px){.presetRow{grid-template-columns:repeat(2,1fr)}}
+.preset{text-align:left;border:1px solid var(--line);background:var(--raise);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.preset strong{font-weight:600;display:flex;justify-content:space-between;gap:6px}
+.preset small{font-family:var(--f-num);font-size:.75rem;color:var(--muted)}
+.preset em{font-style:normal;font-size:.75rem;color:var(--muted)}
+.preset.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.preset.on small{color:var(--accent)}
+.preset .k{font-family:var(--f-num);font-size:.68rem;color:var(--muted);font-weight:400}
+
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.big{font-family:var(--f-num);font-size:2rem;font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.big small{font-size:.9rem;color:var(--muted);margin-left:4px}
+.sub{color:var(--muted);font-size:.82rem}
+.step{width:38px;height:38px;justify-content:center;padding:0;font-size:1.1rem}
+input[type=range]{width:100%;accent-color:var(--accent)}
+input[type=number]{width:84px;font:inherit;font-family:var(--f-num);background:var(--ink);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;text-align:center}
+input[type=number]:disabled{opacity:.4}
+select{width:100%;font:inherit;background:var(--ink);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.scale{display:flex;justify-content:space-between;font-family:var(--f-num);font-size:.7rem;color:var(--muted);margin-top:-8px}
+
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;padding:3px;background:var(--ink);gap:2px;flex-wrap:wrap}
+.seg label{position:relative}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg span{display:block;padding:6px 12px;border-radius:6px;font-size:.88rem;color:var(--muted);cursor:pointer}
+.seg input:checked+span{background:var(--raise);color:var(--text);box-shadow:0 0 0 1px var(--line)}
+.seg input:disabled+span{cursor:default;opacity:.5}
+
+.field{display:flex;flex-direction:column;gap:8px}
+.field>label,.field>.lab{font-size:.85rem;color:var(--muted);display:flex;justify-content:space-between;gap:8px}
+.field>label b,.field>.lab b{font-family:var(--f-num);font-weight:500;color:var(--text);font-size:.8rem}
+.swatches{display:flex;gap:8px;flex-wrap:wrap}
+.sw{width:30px;height:30px;border-radius:50%;border:2px solid var(--line);padding:0}
+.sw.on{border-color:var(--text);box-shadow:0 0 0 2px var(--ink) inset}
+.bgsw{border-radius:8px;width:44px}
+
+.check{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.check input{width:18px;height:18px;margin-top:2px;accent-color:var(--accent);flex:none}
+.check span{display:flex;flex-direction:column}
+.check small{color:var(--muted);font-size:.8rem}
+.lockmsg{font-size:.78rem;color:var(--warn)}
+.note{font-size:.82rem;color:var(--muted);border-left:2px solid var(--line);padding-left:10px;max-width:68ch;margin:0}
+
+.guide{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px 22px;margin:0;padding:0;list-style:none}
+.guide li{display:flex;flex-direction:column;gap:3px;min-width:0}
+.guide b{font-weight:600;font-size:.9rem}
+.guide span{color:var(--muted);font-size:.84rem;max-width:62ch}
+.guide li.caution b{color:var(--warn)}
+.src{font-size:.75rem;color:var(--muted);margin:0}
+.foot{font-size:.8rem;color:var(--muted);border-top:1px solid var(--line);padding-top:14px;max-width:80ch}
+.foot p{margin:0 0 6px}
+.foot a{color:var(--accent)}
+#gate{position:fixed;inset:0;z-index:100;background:rgba(6,8,12,.88);display:flex;align-items:center;justify-content:center;padding:16px}
+#gate[hidden]{display:none}
+.gatebox{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px;max-width:520px;display:flex;flex-direction:column;gap:14px}
+.gatebox h2{margin:0;font-size:1.1rem}
+.gatebox ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px;color:var(--muted)}
+.gatebox b{color:var(--text)}
+#gateOk{align-self:flex-start;background:var(--go);color:#0d1f15;border-color:transparent;font-weight:600}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <h1>EMDR Light Bar</h1>
+    <div class="keys"><span><kbd>Space</kbd> start / stop</span><span><kbd>←</kbd><kbd>→</kbd> speed</span><span><kbd>↑</kbd><kbd>↓</kbd> height</span><span><kbd>1</kbd>–<kbd>8</kbd> presets</span><span><kbd>F</kbd> full screen</span></div>
+  </header>
+
+  <div id="stage">
+    <canvas id="cv" aria-label="Bilateral stimulation light"></canvas>
+    <div id="hint" style="opacity:0">Space start / stop · ← → speed · ↑ ↓ height · Esc exit</div>
+    <div id="hud" hidden><span id="hudL"></span><span id="hudR"></span></div>
+    <button class="btn" id="exitFocus">Exit</button>
+  </div>
+
+  <div class="transport">
+    <button id="go">Start set</button>
+    <button class="btn" id="fs">Full screen</button>
+    <div class="readout">
+      <div><span>Movement</span><b id="rPass">0</b></div>
+      <div><span>Time</span><b id="rTime">0:00 / 0:35</b></div>
+      <div><span>Speed</span><b id="rHz">0.50 Hz</b></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <section class="card wide">
+      <h2>Presets</h2>
+      <div class="presetRow">
+        <button class="preset" data-p="calm"><strong>Calm Place / RDI <span class="k">1</span></strong><small>Slower · 8 mov</small><em>Slow, short sets for resources</em></button>
+        <button class="preset" data-p="contained"><strong>Contained processing <span class="k">2</span></strong><small>Your speed · 15 sec</small><em>Restricted, limits associations</em></button>
+        <button class="preset" data-p="standard"><strong>Standard processing <span class="k">3</span></strong><small>Your speed · 35 sec</small><em>Phase 4, 30 to 40 sec sets</em></button>
+        <button class="preset" data-p="cog"><strong>Cognitive shifts <span class="k">4</span></strong><small>Your speed · 48 mov</small><em>Insights rather than emotion</em></button>
+        <button class="preset" data-p="long"><strong>Abreaction <span class="k">5</span></strong><small>Slightly faster · continuous</small><em>Keep going until it peaks and drops</em></button>
+        <button class="preset" data-p="interweave"><strong>Interweave check <span class="k">6</span></strong><small>Your speed · 24 mov</small><em>Short set after an interweave</em></button>
+        <button class="preset" data-p="install"><strong>Installation / Body Scan <span class="k">7</span></strong><small>Your speed · 24 mov</small><em>Phases 5 and 6</em></button>
+        <button class="preset" data-p="close"><strong>Closure <span class="k">8</span></strong><small>Slower · 12 mov · vertical</small><em>Calming close, incomplete session</em></button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Speed</h2>
+      <div class="row">
+        <button class="btn step" id="hzDown" aria-label="Slower">−</button>
+        <div class="big" id="hzBig">0.50<small>Hz</small></div>
+        <button class="btn step" id="hzUp" aria-label="Faster">+</button>
+      </div>
+      <div class="sub" id="hzSub">30 movements per minute</div>
+      <input type="range" id="hz" min="0.2" max="1.2" step="0.05" value="0.5">
+      <div class="scale"><span>0.2</span><span id="hzMax">1.2</span></div>
+      <div class="field">
+        <span class="lab">Movement</span>
+        <div class="seg" role="radiogroup" aria-label="Movement">
+          <label><input type="radio" name="motion" id="mvSteady" value="steady"><span>Steady</span></label>
+          <label><input type="radio" name="motion" id="mvSmooth" value="smooth"><span>Smooth</span></label>
+        </div>
+        <span class="sub">Steady keeps one speed across the screen. Smooth slows at the edges and moves faster through the middle.</span>
+      </div>
+      <label class="check"><input type="checkbox" id="vary"><span>Vary the pace within the set<small>Gently slows and speeds up so the client can't fall into mechanical tracking.</small></span></label>
+      <label class="check"><input type="checkbox" id="fast"><span>Allow speeds up to 2.0 Hz<small>For in-person use. Above 1.2 Hz, screen sharing may stutter.</small></span></label>
+    </section>
+
+    <section class="card">
+      <h2>Set length</h2>
+      <div class="seg" role="radiogroup" aria-label="Set length mode">
+        <label><input type="radio" name="mode" id="mPasses" value="passes"><span>Movements</span></label>
+        <label><input type="radio" name="mode" id="mSeconds" value="seconds"><span>Seconds</span></label>
+        <label><input type="radio" name="mode" id="mCont" value="continuous"><span>Continuous</span></label>
+      </div>
+      <div class="row">
+        <button class="btn step" id="lenDown" aria-label="Less">−</button>
+        <input type="number" id="len" min="1" max="600" value="35" aria-label="Set length">
+        <button class="btn step" id="lenUp" aria-label="More">+</button>
+        <span class="sub" id="lenUnit">seconds</span>
+      </div>
+      <div class="sub" id="lenEst"></div>
+      <div class="sub">One movement is a full side-to-side-and-back cycle, counted the same way as in the standard protocol.</div>
+    </section>
+
+    <section class="card">
+      <h2>Direction and position</h2>
+      <div class="field">
+        <span class="lab">Direction</span>
+        <div class="seg" role="radiogroup" aria-label="Direction">
+          <label><input type="radio" name="pat" id="pH" value="h"><span>Horizontal</span></label>
+          <label><input type="radio" name="pat" id="pD1" value="d1"><span>Diagonal ↗</span></label>
+          <label><input type="radio" name="pat" id="pD2" value="d2"><span>Diagonal ↖</span></label>
+          <label><input type="radio" name="pat" id="pV" value="v"><span>Vertical</span></label>
+        </div>
+        <span class="lockmsg" id="patLock" hidden>Direction changes between sets, not during one.</span>
+      </div>
+      <div class="field">
+        <label for="height">Height <b id="heightVal">Centre</b></label>
+        <input type="range" id="height" min="-35" max="35" step="5" value="0">
+      </div>
+      <div class="field">
+        <label for="width">Sweep width <b id="widthVal">75%</b></label>
+        <input type="range" id="width" min="40" max="100" step="5" value="75">
+        <span class="sub">Wider covers more of the client's field of vision. Narrower feels slower on large monitors.</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Light</h2>
+      <div class="field">
+        <span class="lab">Shape</span>
+        <div class="seg" role="radiogroup" aria-label="Light shape">
+          <label><input type="radio" name="shape" id="sDot" value="dot"><span>Dot</span></label>
+          <label><input type="radio" name="shape" id="sBar" value="bar"><span>Two-finger bar</span></label>
+        </div>
+      </div>
+      <div class="field">
+        <span class="lab">Colour</span>
+        <div class="swatches" id="colors"></div>
+      </div>
+      <div class="field">
+        <label for="cchg">Colour change during a set</label>
+        <select id="cchg">
+          <option value="0">Off</option>
+          <option value="6">Slow (every 6 seconds)</option>
+          <option value="3">Medium (every 3 seconds)</option>
+          <option value="1.5">Fast (every 1.5 seconds)</option>
+        </select>
+        <span class="sub">Fades through the colours above, starting from your chosen colour.</span>
+      </div>
+      <label class="check"><input type="checkbox" id="cue"><span>Shape cue<small>At random moments during a set, the light briefly changes shape. Ask the client to say "now" when they see it. Helps keep attention on the light.</small></span></label>
+      <div class="field">
+        <label for="size">Size</label>
+        <input type="range" id="size" min="12" max="70" step="1" value="34">
+      </div>
+      <div class="field">
+        <span class="lab">Background</span>
+        <div class="swatches" id="bgs"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Sound and screen</h2>
+      <label class="check"><input type="checkbox" id="audio"><span>Bilateral sound<small>A sound in the left or right ear at each side. Client needs headphones. When screen sharing, turn on your video platform's option to share computer sound.</small></span></label>
+      <label class="check"><input type="checkbox" id="dark"><span>Sound only, light off<small>For clients with epilepsy, eye pain or discomfort with the light. Turns on the sound and keeps the screen dark.</small></span></label>
+      <div class="field">
+        <label for="snd">Sound</label>
+        <select id="snd">
+          <option value="tone">Soft tone</option>
+          <option value="chime">Chime</option>
+          <option value="pulse">Low pulse</option>
+          <option value="click">Soft click</option>
+          <option value="sweep">Moving tone (follows the light)</option>
+        </select>
+        <span class="sub" id="sndSub"></span>
+      </div>
+      <div class="row"><button class="btn" id="testL" type="button">Test left</button><button class="btn" id="testR" type="button">Test right</button><span class="sub">Ask the client which ear they hear it in.</span></div>
+      <div class="field">
+        <label for="vol">Volume</label>
+        <input type="range" id="vol" min="0" max="1" step="0.05" value="0.4">
+      </div>
+      <label class="check"><input type="checkbox" id="hudOn"><span>Show movement count in full screen<small>Off by default, since clients see it through screen share.</small></span></label>
+    </section>
+
+    <section class="card wide">
+      <h2>Protocol reminders</h2>
+      <ul class="guide">
+        <li><b>Start horizontal, around 24</b><span>The first set is usually about 24 horizontal movements. Use it to check the client's comfort and preferred speed.</span></li>
+        <li><b>Adjust length to the client</b><span>Purely cognitive shifts may do better with 36 or 48. Strong emotion usually needs longer sets. Some clients do better with fewer than 24.</span></li>
+        <li><b>Watch the client, not the count</b><span>Get a sense of the set's length and keep your attention on the client's face and body.</span></li>
+        <li><b>Contained processing</b><span>Short sets keep the client focused on the target and limit associations to other material. Useful for fragile clients, recent events or limited session time.</span></li>
+        <li><b>Calm Place and RDI</b><span>Use slow speeds and short sets, roughly 6 to 12 movements for resource installation.</span></li>
+        <li><b>If nothing shifts after two sets</b><span>Change the direction, length, speed or height of the movements before changing the client's focus.</span></li>
+        <li><b>Closing an incomplete session</b><span>Short sets of vertical movements tend to have a calming effect.</span></li>
+        <li class="caution"><b>Epilepsy</b><span>Inform clients of the seizure risk before treatment. One reported seizure involved a light bar, so use tones instead of the light.</span></li>
+        <li class="caution"><b>Eye pain or contact lenses</b><span>Stop if the client reports eye pain. Clients with contacts may need to remove them or switch to tones.</span></li>
+      </ul>
+      <p class="src">Summarized from Shapiro, F. (2018). Eye Movement Desensitization and Reprocessing (EMDR) Therapy (3rd ed.), chapters 3, 4, 7 and 9.</p>
+    </section>
+  </div>
+
+  <p class="note">Sharing in a session: press Full screen, then share that screen or browser tab from your video platform (a desktop browser works best). Run sets from the keyboard without leaving full screen. Settings are remembered in this browser only. No client information is collected, stored or sent anywhere.</p>
+
+  <footer class="foot">
+    <p><b>For trained EMDR clinicians.</b> This tool supports EMDR therapy delivered by a qualified clinician. It is not a treatment on its own and is not meant for self-directed use. Moving lights can trigger seizures in people with photosensitive epilepsy; use sound only for those clients.</p>
+    <p>Free and open source under the MIT Licence, provided as is, with no warranty. <a href="https://github.com/praxiswellness/emdr-light-bar">Source code and safety notes</a>.</p>
+  </footer>
+</div>
+
+<div id="gate" role="dialog" aria-modal="true" aria-labelledby="gateT" hidden>
+  <div class="gatebox">
+    <h2 id="gateT">Before you start</h2>
+    <ul>
+      <li>This light bar is for <b>trained EMDR clinicians</b> using it with their clients. It is not a self-help tool and does not replace therapy.</li>
+      <li><b>Seizure warning:</b> moving lights can trigger seizures in people with photosensitive epilepsy. For those clients, use “Sound only, light off”.</li>
+      <li>Stop if the client reports eye pain, dizziness or nausea.</li>
+      <li>If you are in crisis, contact your local emergency number or a crisis line.</li>
+      <li>Nothing you do here is collected or sent anywhere. Settings stay in this browser.</li>
+    </ul>
+    <button class="btn" id="gateOk">I'm a clinician, continue</button>
+  </div>
+</div>
+
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+/* rel = speed relative to the clinician's own base speed */
+const PRESETS={
+  calm:{rel:0.6,mode:'passes',passes:8,pattern:'h'},
+  contained:{rel:1,mode:'seconds',seconds:15},
+  standard:{rel:1,mode:'seconds',seconds:35},
+  cog:{rel:1,mode:'passes',passes:48},
+  long:{rel:1.1,mode:'continuous'},
+  interweave:{rel:1,mode:'passes',passes:24},
+  install:{rel:1,mode:'passes',passes:24},
+  close:{rel:0.6,mode:'passes',passes:12,pattern:'v'}
+};
+const KEYS=['calm','contained','standard','cog','long','interweave','install','close'];
+const COLORS=[['Soft white','#f3efe4'],['Calm blue','#86b6ff'],['Sage','#93d3a2'],['Amber','#f2b75e'],['Rose','#ff9494'],['Lavender','#c2a8ff']];
+const BGS=[['Black','#000000'],['Midnight','#0b1220'],['Charcoal','#1c1f24'],['Deep teal','#08201f']];
+const DEF={hz:0.5,base:0.5,motion:'steady',sound:'tone',cchg:0,cue:false,width:75,height:0,mode:'seconds',passes:24,seconds:35,pattern:'h',shape:'dot',color:'#f3efe4',size:34,bg:'#000000',audio:false,dark:false,vary:false,vol:0.4,fast:false,hud:false,preset:'standard'};
+let S=Object.assign({},DEF);
+try{const saved=JSON.parse(localStorage.getItem('emdr-lb5')||'null');if(saved)S=Object.assign(S,saved);}catch(e){}
+function save(){try{localStorage.setItem('emdr-lb5',JSON.stringify(S));}catch(e){}}
+
+/* First-visit notice: clinician use and seizure warning */
+const gate=$('gate');
+function gateOpen(){return !gate.hidden}
+try{gate.hidden=localStorage.getItem('emdr-lb-ack')==='1';}catch(e){gate.hidden=false}
+if(!gate.hidden)$('gateOk').focus();
+$('gateOk').onclick=()=>{try{localStorage.setItem('emdr-lb-ack','1');}catch(e){}gate.hidden=true;};
+
+const cv=$('cv'),ctx=cv.getContext('2d'),stage=$('stage');
+let running=false,phase=0,target=null,elapsed=0,alpha=.35,alphaT=.35,lastHalf=0,last=performance.now(),wake=null;
+
+/* ---------- UI ---------- */
+function maxHz(){return S.fast?2.0:1.2}
+function fmtT(s){s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+function lenVal(){return S.mode==='seconds'?S.seconds:S.passes}
+
+function buildSwatches(el,list,key,cls){
+  el.innerHTML='';
+  list.forEach(([name,hex])=>{
+    const b=document.createElement('button');
+    b.className='sw'+(cls?' '+cls:'');b.style.background=hex;b.title=name;b.setAttribute('aria-label',name);b.dataset.v=hex;
+    b.onclick=()=>{S[key]=hex;save();sync();};
+    el.appendChild(b);
+  });
+}
+buildSwatches($('colors'),COLORS,'color');
+buildSwatches($('bgs'),BGS,'bg','bgsw');
+
+function sync(){
+  if(S.hz>maxHz())S.hz=maxHz();
+  const hz=$('hz');hz.max=maxHz();hz.value=S.hz;$('hzMax').textContent=maxHz().toFixed(1);
+  $('hzBig').innerHTML=S.hz.toFixed(2)+'<small>Hz</small>';
+  $('rHz').textContent=S.hz.toFixed(2)+' Hz';
+  $('hzSub').textContent=Math.round(S.hz*60)+' movements per minute'+(S.vary?' on average':'');
+  $('fast').checked=S.fast;$('vary').checked=S.vary;
+  $(S.motion==='smooth'?'mvSmooth':'mvSteady').checked=true;
+  $({passes:'mPasses',seconds:'mSeconds',continuous:'mCont'}[S.mode]).checked=true;
+  const len=$('len');len.disabled=S.mode==='continuous';len.value=S.mode==='continuous'?'':lenVal();
+  $('lenDown').disabled=$('lenUp').disabled=S.mode==='continuous';
+  $('lenUnit').textContent=S.mode==='seconds'?'seconds':S.mode==='passes'?'movements':'runs until you stop it';
+  $('lenEst').textContent=S.mode==='passes'?('About '+Math.round(S.passes/S.hz)+' seconds at this speed.')
+    :S.mode==='seconds'?('About '+Math.ceil(S.seconds*S.hz)+' movements at this speed. The light finishes its last cycle before stopping.')
+    :'Press Space or Stop to end the set. Use ← and → to adjust speed as you go.';
+  $({h:'pH',d1:'pD1',d2:'pD2',v:'pV'}[S.pattern]||'pH').checked=true;
+  document.querySelectorAll('input[name=pat]').forEach(r=>r.disabled=running);
+  $('patLock').hidden=!running;
+  $(S.shape==='bar'?'sBar':'sDot').checked=true;
+  $('cchg').value=String(S.cchg);$('cue').checked=S.cue;
+  document.querySelectorAll('#colors .sw').forEach(b=>b.classList.toggle('on',b.dataset.v===S.color));
+  document.querySelectorAll('#bgs .sw').forEach(b=>b.classList.toggle('on',b.dataset.v===S.bg));
+  $('size').value=S.size;$('width').value=S.width;$('widthVal').textContent=S.width+'%';
+  $('height').value=S.height;$('heightVal').textContent=S.height===0?'Centre':(S.height>0?'Up ':'Down ')+Math.abs(S.height)+'%';
+  $('snd').value=S.sound;$('sndSub').textContent=SOUND_INFO[S.sound]||'';
+  $('audio').checked=S.audio;$('dark').checked=S.dark;$('vol').value=S.vol;$('hudOn').checked=S.hud;
+  document.querySelectorAll('.preset').forEach(b=>b.classList.toggle('on',b.dataset.p===S.preset));
+  updateReadout();
+}
+function updateReadout(){
+  const tot=S.mode==='passes'?S.passes:(target!=null?target:null);
+  const cur=running?Math.min(Math.floor(phase)+1,tot||Infinity):Math.floor(phase);
+  $('rPass').textContent=cur+(S.mode==='passes'?' / '+S.passes:'');
+  $('rTime').textContent=fmtT(elapsed)+(S.mode==='seconds'?' / '+fmtT(S.seconds):'');
+  $('hudL').textContent='Movement '+$('rPass').textContent;
+  $('hudR').textContent=S.hz.toFixed(2)+' Hz · '+fmtT(elapsed);
+  $('hud').hidden=!(S.hud&&isFull());
+}
+function custom(){S.preset=null}
+function clampHz(v){return Math.round(Math.min(maxHz(),Math.max(0.2,v))*100)/100}
+function setHz(v){S.hz=clampHz(v);S.base=S.hz;custom();save();sync();}
+function setLen(v){v=Math.max(1,Math.min(600,Math.round(v)||1));if(S.mode==='seconds')S.seconds=v;else S.passes=v;custom();save();sync();}
+function setHeight(v){S.height=Math.max(-35,Math.min(35,v));save();sync();}
+function applyPreset(k){
+  const p=PRESETS[k];if(!p)return;
+  S.hz=clampHz((S.base||S.hz)*p.rel);S.mode=p.mode;S.preset=k;
+  if(p.passes)S.passes=p.passes;if(p.seconds)S.seconds=p.seconds;
+  if(p.pattern&&!running)S.pattern=p.pattern;
+  save();sync();
+}
+
+$('hz').oninput=e=>setHz(+e.target.value);
+$('hzDown').onclick=()=>setHz(S.hz-0.1);$('hzUp').onclick=()=>setHz(S.hz+0.1);
+$('fast').onchange=e=>{S.fast=e.target.checked;save();sync();};
+$('vary').onchange=e=>{S.vary=e.target.checked;save();sync();};
+document.querySelectorAll('input[name=mode]').forEach(r=>r.onchange=()=>{S.mode=r.value;custom();save();sync();});
+$('len').onchange=e=>setLen(+e.target.value);
+$('lenDown').onclick=()=>setLen(lenVal()-(S.mode==='seconds'?5:1));
+$('lenUp').onclick=()=>setLen(lenVal()+(S.mode==='seconds'?5:1));
+document.querySelectorAll('input[name=pat]').forEach(r=>r.onchange=()=>{if(running){sync();return;}S.pattern=r.value;save();});
+document.querySelectorAll('input[name=motion]').forEach(r=>r.onchange=()=>{S.motion=r.value;save();});
+document.querySelectorAll('input[name=shape]').forEach(r=>r.onchange=()=>{S.shape=r.value;save();});
+$('size').oninput=e=>{S.size=+e.target.value;save();};
+$('cchg').onchange=e=>{S.cchg=+e.target.value;save();};
+$('cue').onchange=e=>{S.cue=e.target.checked;save();};
+$('width').oninput=e=>{S.width=+e.target.value;$('widthVal').textContent=S.width+'%';save();};
+$('height').oninput=e=>setHeight(+e.target.value);
+$('audio').onchange=e=>{S.audio=e.target.checked;if(!S.audio)S.dark=false;if(S.audio)initAudio();updateSweep();save();sync();};
+$('dark').onchange=e=>{S.dark=e.target.checked;if(S.dark){S.audio=true;initAudio();}updateSweep();save();sync();};
+$('snd').onchange=e=>{S.sound=e.target.value;save();sync();initAudio();updateSweep();if(!running)tone(-1,true);};
+$('testL').onclick=()=>{initAudio();tone(-1,true);};
+$('testR').onclick=()=>{initAudio();tone(1,true);};
+$('vol').oninput=e=>{S.vol=+e.target.value;save();};
+$('hudOn').onchange=e=>{S.hud=e.target.checked;save();updateReadout();};
+document.querySelectorAll('.preset').forEach(b=>b.onclick=()=>applyPreset(b.dataset.p));
+
+/* ---------- Audio ---------- */
+let ac=null;
+function initAudio(){try{if(!ac)ac=new (window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume();}catch(e){ac=null}}
+const SOUND_INFO={
+  tone:'A short, soft beep at each side.',
+  chime:'A gentle bell-like tone that rings out briefly.',
+  pulse:'A low, soft thump. Easy on the ears for longer sets.',
+  click:'A quiet tap, like a light knock.',
+  sweep:'A continuous soft hum that moves from ear to ear with the light.'
+};
+function panTo(node,pan){
+  if(!ac.createStereoPanner)return node;
+  const p=ac.createStereoPanner();p.pan.value=pan;node.connect(p);return p;
+}
+/* One short sound in one ear. force plays it even when bilateral sound is off (test buttons). */
+function tone(pan,force){
+  if(!(S.audio||force)||!ac||S.vol<=0)return;
+  const t=ac.currentTime,v=S.vol,kind=S.sound==='sweep'?'tone':S.sound;
+  if(S.sound==='sweep'&&!force)return;
+  const g=ac.createGain();
+  panTo(g,pan).connect(ac.destination);
+  if(kind==='click'){
+    const len=Math.floor(ac.sampleRate*0.03),buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);
+    for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3);
+    const src=ac.createBufferSource(),f=ac.createBiquadFilter();
+    src.buffer=buf;f.type='bandpass';f.frequency.value=1800;f.Q.value=0.8;
+    g.gain.value=v*1.6;src.connect(f);f.connect(g);src.start(t);
+    return;
+  }
+  const notes=kind==='chime'?[[880,1],[1320,0.35]]:kind==='pulse'?[[150,1]]:[[520,1]];
+  const dur=kind==='chime'?0.7:kind==='pulse'?0.28:0.16,peak=kind==='pulse'?0.9:0.5;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v*peak,t+(kind==='pulse'?0.01:0.015));g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  for(const [hz,amp] of notes){
+    const o=ac.createOscillator(),og=ac.createGain();
+    o.type='sine';o.frequency.value=hz;og.gain.value=amp;
+    o.connect(og);og.connect(g);o.start(t);o.stop(t+dur+0.02);
+  }
+}
+/* Moving tone: one continuous sound whose position follows the light */
+let sw=null;
+function startSweep(){
+  if(sw||!ac)return;
+  const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
+  o.type='sine';o.frequency.value=330;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(S.vol*0.35,t+0.3);
+  o.connect(g);const p=ac.createStereoPanner?ac.createStereoPanner():null;
+  if(p){g.connect(p);p.connect(ac.destination);}else g.connect(ac.destination);
+  o.start(t);sw={o,g,p};
+}
+function stopSweep(){
+  if(!sw)return;const t=ac.currentTime,s=sw;sw=null;
+  s.g.gain.cancelScheduledValues(t);s.g.gain.setValueAtTime(s.g.gain.value,t);s.g.gain.linearRampToValueAtTime(0,t+0.25);s.o.stop(t+0.3);
+}
+function updateSweep(){running&&S.audio&&S.sound==='sweep'?startSweep():stopSweep()}
+function wave(p){return S.motion==='smooth'?Math.cos(2*Math.PI*p):4*Math.abs(p-Math.floor(p)-0.5)-1}
+
+/* ---------- Run ---------- */
+async function lockWake(){try{if(navigator.wakeLock&&!wake)wake=await navigator.wakeLock.request('screen');}catch(e){wake=null}}
+function releaseWake(){try{wake&&wake.release();}catch(e){}wake=null}
+function start(){
+  initAudio();
+  phase=0;elapsed=0;lastHalf=0;varyT=0;cueAt=0;cueEnd=0;target=S.mode==='passes'?S.passes:null;
+  running=true;alphaT=1;tone(-1);updateSweep();
+  $('go').textContent='Stop';$('go').classList.add('running');
+  lockWake();sync();
+}
+function stop(){
+  running=false;alphaT=.3;stopSweep();
+  $('go').textContent='Start set';$('go').classList.remove('running');
+  releaseWake();sync();
+}
+function toggle(){running?stop():start()}
+$('go').onclick=toggle;
+
+/* ---------- Full screen ---------- */
+function isFull(){return document.fullscreenElement===stage||document.webkitFullscreenElement===stage||stage.classList.contains('focus')}
+let hintTimer;
+function showHint(){const h=$('hint');h.style.opacity=1;clearTimeout(hintTimer);hintTimer=setTimeout(()=>h.style.opacity=0,3000)}
+function enterFull(){
+  const req=stage.requestFullscreen||stage.webkitRequestFullscreen;
+  const fallback=()=>{stage.classList.add('focus');showHint();resize();updateReadout();};
+  if(req){try{const p=req.call(stage);if(p&&p.then)p.then(()=>showHint()).catch(fallback);else showHint();}catch(e){fallback()}}
+  else fallback();
+}
+function exitFull(){
+  if(stage.classList.contains('focus')){stage.classList.remove('focus');resize();updateReadout();return;}
+  const ex=document.exitFullscreen||document.webkitExitFullscreen;if(ex)try{ex.call(document)}catch(e){}
+}
+$('fs').onclick=()=>isFull()?exitFull():enterFull();
+$('exitFocus').onclick=exitFull;
+document.addEventListener('fullscreenchange',()=>{resize();updateReadout();$('fs').textContent=isFull()?'Exit full screen':'Full screen';});
+
+/* ---------- Keys ---------- */
+document.addEventListener('keydown',e=>{
+  const tg=e.target;const typing=tg&&tg.tagName==='INPUT'&&(tg.type==='number'||tg.type==='text');
+  if(typing||gateOpen())return;
+  const onRange=tg&&tg.type==='range';
+  if(e.code==='Space'){e.preventDefault();toggle();}
+  else if(e.key==='ArrowRight'&&!onRange){e.preventDefault();setHz(S.hz+0.05);}
+  else if(e.key==='ArrowLeft'&&!onRange){e.preventDefault();setHz(S.hz-0.05);}
+  else if(e.key==='ArrowUp'&&!onRange){e.preventDefault();setHeight(S.height+5);}
+  else if(e.key==='ArrowDown'&&!onRange){e.preventDefault();setHeight(S.height-5);}
+  else if(e.key==='f'||e.key==='F'){isFull()?exitFull():enterFull();}
+  else if(e.key==='Escape'&&stage.classList.contains('focus')){exitFull();}
+  else if(['1','2','3','4','5','6','7','8'].includes(e.key)&&!running){applyPreset(KEYS[+e.key-1]);}
+});
+
+/* ---------- Draw ---------- */
+let dpr=1;
+function resize(){const r=cv.getBoundingClientRect();dpr=window.devicePixelRatio||1;cv.width=Math.max(1,Math.round(r.width*dpr));cv.height=Math.max(1,Math.round(r.height*dpr));}
+if(window.ResizeObserver)new ResizeObserver(resize).observe(cv);else window.addEventListener('resize',resize);
+resize();
+
+function rgba(hex,a){const n=parseInt(hex.slice(1),16);return 'rgba('+(n>>16&255)+','+(n>>8&255)+','+(n&255)+','+a+')'}
+/* ---------- Light variation ---------- */
+function mixHex(a,b,f){const p=parseInt(a.slice(1),16),q=parseInt(b.slice(1),16);const ch=s=>Math.round(((p>>s)&255)*(1-f)+((q>>s)&255)*f);return '#'+[16,8,0].map(s=>ch(s).toString(16).padStart(2,'0')).join('')}
+function lightColor(){
+  if(!running||!S.cchg)return S.color;
+  const list=COLORS.map(c=>c[1]);let i0=list.indexOf(S.color);if(i0<0)i0=0;
+  const step=elapsed/S.cchg,i=Math.floor(step),f=Math.min(1,(step-i)*3);
+  return mixHex(list[(i0+i)%list.length],list[(i0+i+1)%list.length],f);
+}
+let cueAt=0,cueEnd=0;
+function cueNow(){
+  if(!running||!S.cue)return false;
+  if(!cueAt)cueAt=elapsed+3+Math.random()*5;
+  if(elapsed>=cueAt){cueEnd=elapsed+1;cueAt=elapsed+4+Math.random()*6;}
+  return elapsed<cueEnd;
+}
+function draw(){
+  const w=cv.width,h=cv.height;
+  ctx.globalAlpha=1;ctx.fillStyle=S.bg;ctx.fillRect(0,0,w,h);
+  if(S.dark)return;
+  const cue=cueNow(),col=lightColor();
+  const d=Math.max(8*dpr,S.size*w/1000), bar=(S.shape==='bar')!==cue;
+  const hw=bar?d*0.4:d/2, hh=bar?d*1.1:d/2;
+  const glow=Math.max(hw,hh)*0.6;
+  const k=S.width/100;
+  const cy0=h/2-(S.height/100)*h;
+  const cy=Math.min(h-hh-glow,Math.max(hh+glow,cy0));
+  const ax=Math.max(0,(w/2-hw-glow-w*0.03)*k);
+  const ayRoom=Math.max(0,Math.min(cy,h-cy)-hh-glow-h*0.04);
+  const c=wave(phase);
+  let x=w/2-c*ax,y=cy;
+  if(S.pattern==='d1')y=cy+c*Math.min(ayRoom,ax*0.5);
+  else if(S.pattern==='d2'){x=w/2+c*ax;y=cy+c*Math.min(ayRoom,ax*0.5);}
+  else if(S.pattern==='v'){x=w/2;y=cy-c*ayRoom*k;}
+  ctx.globalAlpha=alpha;
+  ctx.shadowColor=rgba(col,0.7);ctx.shadowBlur=glow*1.4;
+  ctx.fillStyle=rgba(col,1);
+  ctx.beginPath();
+  if(bar){
+    const r=hw;ctx.moveTo(x-hw+r,y-hh);ctx.arcTo(x+hw,y-hh,x+hw,y+hh,r);ctx.arcTo(x+hw,y+hh,x-hw,y+hh,r);ctx.arcTo(x-hw,y+hh,x-hw,y-hh,r);ctx.arcTo(x-hw,y-hh,x+hw,y-hh,r);ctx.closePath();
+  } else ctx.arc(x,y,hw,0,Math.PI*2);
+  ctx.fill();
+  ctx.shadowBlur=0;ctx.globalAlpha=1;
+}
+
+let uiTick=0,varyT=0;
+function frame(t){
+  let dt=(t-last)/1000;last=t;if(dt>0.1)dt=0.1;
+  if(running){
+    let hz=S.hz;
+    if(S.vary){varyT+=dt;hz=S.hz*(1+0.2*Math.sin(2*Math.PI*varyT/7));}
+    phase+=hz*dt;elapsed+=dt;
+    if(S.mode==='seconds'&&target==null&&elapsed>=S.seconds)target=Math.ceil(phase);
+    if(target!=null&&phase>=target){phase=target;stop();}
+    if(sw){sw.p&&(sw.p.pan.value=S.pattern==='d2'?wave(phase):-wave(phase));sw.g.gain.setTargetAtTime(S.vol*0.35,ac.currentTime,0.05);}
+    const half=Math.floor(phase*2);
+    if(half!==lastHalf){lastHalf=half;tone(half%2===0?-1:1);}
+    uiTick+=dt;if(uiTick>0.1){uiTick=0;updateReadout();}
+  }
+  alpha+=(alphaT-alpha)*Math.min(1,dt*6);
+  draw();
+  requestAnimationFrame(frame);
+}
+sync();
+requestAnimationFrame(frame);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&running)lockWake();});
+})();
+</script>
+
+</body>
+</html>
